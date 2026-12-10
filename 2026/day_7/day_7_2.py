@@ -27,6 +27,12 @@ def parse(data):
 
     return final_coords, ref_coords, relative_coords
 
+def sort_data():
+    sorted_path = sorted(parse(path), key = str.casefold)
+    return sorted_path
+
+print(sort_data())
+
 def resolve():
     final_coords, ref_coords, relative_coords = parse(path)
 
@@ -48,7 +54,4 @@ def resolve():
                 final_coords[name] = (x + dx, y + dy)
                 progress = True
 
-    return ref_coords, relative_coords
-
-final = resolve()
-print(final)
+    return final_coords, ref_coords, relative_coords
