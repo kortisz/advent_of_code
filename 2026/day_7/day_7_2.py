@@ -1,57 +1,81 @@
 import sys 
+from fractions import Fraction
 
-path = sys.argv[1]
 
-def parse(data):
-    final_coords = {} #stores all final coordinates
-    ref_coords = {} #stores coords which are in the middle of two other coords
-    relative_coords = {} #stores coords which need to be computed relative to an other
-
-    with open(data, "r") as f:
+def parse(path):
+    equations = [] #storing the equations of the input
+    
+    with open(path) as f:
         for line in f:
-            stripped_line = line.split()
-            if not stripped_line: continue #error handling
+            l = line.split()
+            if not l:
+                continue
+            coeffs = {}
 
-            name = stripped_line[0]
+            def add(name, c): # write point to the left and coordinates to the write side, equations have form coeff = values
+                coeffs[name] = coeffs.get(name, Fraction(0)) + c
+            add(l[0], 1)
 
-            if stripped_line[2] == "at":
-                x, y = map(int, stripped_line[3].split(","))
-                final_coords[name] = (x,y)
+            x = y = 0
 
-            elif stripped_line[2] == "between":
-                ref_coords[name] = (stripped_line[3], stripped_line[5])
+            if l[2] == "at":                 # P = (x, y)
+                x, y = map(int, l[3].split(","))
 
-            elif stripped_line[3] == "from":
-                dx, dy = map(int, stripped_line[2].split(","))
-                relative_coords[name] = (dx, dy, stripped_line[4])
+            elif l[2] == "between":          # M - A/2 - B/2 = 0
+                add(l[3], Fraction(-1, 2))
+                add(l[5], Fraction(-1, 2))
 
-    return final_coords, ref_coords, relative_coords
+            elif l[3] == "from":             # P - Q = (dx, dy)
+                x, y = map(int, l[2].split(","))
+                add(l[4], -1)
+            
+            equations.append((coeffs, Fraction(x), Fraction(y))) #store equations
 
-def sort_data():
-    sorted_path = sorted(parse(path), key = str.casefold)
-    return sorted_path
+    return equations
 
-print(sort_data())
+def subtract(row, pivot_row, factor): # row -= factor * pivot_row (sparse rows), general step of Gaussian elimination
+    coeffs, x, y = row
+    p_coeffs, px, py = pivot_row
 
-def resolve():
-    final_coords, ref_coords, relative_coords = parse(path)
+    for name, c in p_coeffs.items(): #for each row in the pivot row 
+        value = coeffs.get(name, 0) - factor * c
+        if value:
+            coeffs[name] = value
+        else:
+            coeffs.pop(name, None)
 
-    progress = True
-    while progress:
-        progress = False
+    return coeffs, x - factor * px, y - factor * py #symmetric for right side of equation
+ 
+def row_reduce(equations): #decide which row gets subtracted from the other (Gaussian elimination style)
+    pivots = {}          # pivot name -> fully reduced row with coefficient 1
+    contradictions = 0  #count impossible rows
 
-        for name, (ref_1, ref_2) in ref_coords.items():
-            if name not in final_coords and ref_1 in final_coords and ref_2 in final_coords:
-                x1, y1 = final_coords[ref_1]
-                x2, y2 = final_coords[ref_2]
+    for coeffs, x, y in equations:
+        row = (dict(coeffs), x, y)
+        for name in [n for n in row[0] if n in pivots]:  # variables that already have a pivot
+            if name in row[0]:
+                row = subtract(row, pivots[name], row[0][name])
 
-                final_coords[name] = ((x1 + x2) // 2, (y1 + y2) // 2)
-                progress = True
+        if not row[0]:                                  # no variables left
+            contradictions += (row[1] != 0 or row[2] != 0)
+            continue
 
-        for name, (dx, dy, rel) in relative_coords.items():
-            if name not in final_coords and rel in final_coords:
-                x, y = final_coords[rel]
-                final_coords[name] = (x + dx, y + dy)
-                progress = True
+        pivot = next(iter(row[0])) #pick remaining var as pivot
+        factor = row[0][pivot]
+        row = ({n: c / factor for n, c in row[0].items()}, row[1] / factor, row[2] / factor) #pivot has coeff 1
 
-    return final_coords, ref_coords, relative_coords
+        for other, other_row in pivots.items():
+            if pivot in other_row[0]:
+                pivots[other] = subtract(other_row, row, other_row[0][pivot])
+        pivots[pivot] = row
+
+    return pivots, contradictions
+
+
+equations = parse(sys.argv[1])
+pivots, contradictions = row_reduce(equations)
+names = {n for eq in equations for n in eq[0]}
+solved = {n: (r[1], r[2]) for n, r in pivots.items() if len(r[0]) == 1}
+
+if "X" in solved:
+    print("X =", tuple(str(v) for v in solved["X"]))
